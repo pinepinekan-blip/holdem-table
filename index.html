@@ -40,7 +40,7 @@ input,select{background:#1d070d;border:1px solid #8a4654;padding:6px 10px;width:
 .raise{margin-top:12px;border-top:1px solid #7a3040;padding-top:12px;display:grid;gap:8px}
 .amt{display:grid;grid-template-columns:52px minmax(0,1fr) 52px;gap:8px}.amt input{text-align:center;font-size:24px}
 input[type=range]{padding:0;accent-color:var(--go);border:0;background:none}
-.pre>button{padding:6px 2px;font-size:13px;flex:1 0 auto}
+.pre{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.pre>button{padding:6px 2px;font-size:13px;flex:1 0 auto}
 .win{margin-bottom:14px}.win p,p{margin:0 0 8px}.win button[aria-pressed=true]{background:var(--go);color:var(--goink)}
 .win .row>button{flex:1 1 30%}
 #msg{min-height:0;background:var(--paper);color:#4a1220;border-radius:10px;font-weight:700}#msg:not(:empty){padding:8px 12px;margin:8px 0}
@@ -241,7 +241,7 @@ function actions(P,s){
   const head=`<h2>${me===p.id?'あなたの番です':esc(p.name)+' の番'}　<span class="n">ポット ${N(potOf(s))}</span></h2>${fresh?`<p>${CUE[s.phase]}</p>`:''}`;
   if(ro||!mine){P.innerHTML=head+`<p>${l.call>0?`コールに必要な額 ${N(l.call)}`:'チェックできます'}</p>`;return}
   const pot=potOf(s),cl=v=>Math.max(l.min,Math.min(l.max,Math.round(v))),after=s.cur+pot+(s.cur-p.bet);
-  const pre=[['最小',l.min],['½ポット',cl(s.cur+(pot+s.cur-p.bet)/2)],['ポット',cl(after)],['オールイン',l.max]];
+  const pre=[['最小',l.min],['¼ポット',cl(s.cur+(pot+s.cur-p.bet)/4)],['⅓ポット',cl(s.cur+(pot+s.cur-p.bet)/3)],['½ポット',cl(s.cur+(pot+s.cur-p.bet)/2)],['ポット',cl(after)],['オールイン',l.max]];
   P.innerHTML=head+`<div class="row act"><button id="fold">フォールド</button><button id="call" class="main">${l.call>0?(l.call===p.stack?'オールインでコール ':'コール ')+N(l.call):'チェック'}</button></div>`+
   (l.can?`<div class="raise"><div class="row pre">${pre.map(([t,v])=>`<button data-v="${v}">${t}</button>`).join('')}</div>
   <div class="amt"><button id="dn" aria-label="減らす">−</button><input class="n" id="amt" inputmode="numeric" aria-label="${s.cur?'レイズ後の合計額':'ベット額'}" value="${to}"><button id="up" aria-label="増やす">＋</button></div>
