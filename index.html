@@ -63,7 +63,7 @@ dialog{background:var(--rail);color:var(--ink);border:0;border-radius:16px;width
 <li>ロイヤルフラッシュ：同じマークの A K Q J 10</li><li>ストレートフラッシュ：同じマークで5枚連続</li><li>フォーカード：同じ数字4枚</li><li>フルハウス：3枚組＋2枚組</li><li>フラッシュ：同じマーク5枚</li><li>ストレート：5枚連続（A は最大・最小どちらも可）</li><li>スリーカード：同じ数字3枚</li><li>ツーペア：2枚組が2つ</li><li>ワンペア：2枚組が1つ</li><li>ハイカード：役なし。一番強い数字で比べる</li></ol></details>
 <dialog id="dlg"></dialog>
 </main>
-<script src="mqtt.min.js"></script><script src="qrcode.js"></script><script src="net.js"></script>
+<script src="mqtt.min.js"></script><script src="qrcode.js"></script><script src="net.js?v=2"></script>
 <script>
 {
 /*ENGINE*/
@@ -90,6 +90,10 @@ function needs(s,p){
   const o=live(s).filter(q=>q!==p);
   if(o.every(q=>q.allin)&&p.bet>=Math.max(...o.map(q=>q.bet)))return false;
   return !p.acted||p.bet<s.cur;
+}
+function abortHand(s){
+  for(const p of s.players){if(p.in)p.stack+=p.total;Object.assign(p,{bet:0,total:0,allin:false,folded:false,acted:false,last:''})}
+  s.dealer=(s.dealer-1+s.players.length)%s.players.length;s.phase='done';s.turn=-1;s.result=[];s.pots=[];s.runout=null;log(s,'ハンドを中止し、賭けたチップを戻しました');
 }
 function startHand(s){
   const ok=p=>!p.sit&&p.stack>0;
@@ -154,8 +158,12 @@ const uid=()=>Math.random().toString(36).slice(2,9),N=x=>Number(x).toLocaleStrin
 const blank=()=>({rev:0,phase:'lobby',players:[],sb:10,bb:20,start:2000,dealer:-1,hand:0,log:[],hist:[],result:[],pots:[],turn:-1});
 let S=null,store=null,busy=false,late=null,ro=false,to=0,toKey='',wins=[],draft=null,seen='';
 let me='';try{me=localStorage.getItem('holdem-me')||''}catch{}
+const solo=!!window.POKER_NET; // 1人1台：自分の席を選んだ端末だけが操作できる
+const pickMe=v=>{me=v;try{localStorage.setItem('holdem-me',me)}catch{}render()};
 const say=t=>{$('msg').textContent=t||''};
-const newDraft=s=>({sb:s.sb,bb:s.bb,start:s.start,players:s.players.length?s.players.map(p=>({id:p.id,name:p.name,stack:p.stack,buyin:p.buyin,sit:!!p.sit})):[1,2,3,4,5,6].map(n=>({id:uid(),name:'プレイヤー'+n,stack:0,buyin:0,sit:false}))});
+let roster=[];try{const x=JSON.parse(localStorage.getItem('holdem-names'));if(Array.isArray(x))roster=x.filter(p=>p&&typeof p.id==='string'&&typeof p.name==='string').slice(0,10)}catch{}
+const remember=s=>{if(s.phase==='lobby'||!s.players.length)return;roster=s.players.map(p=>({id:p.id,name:p.name}));try{localStorage.setItem('holdem-names',JSON.stringify(roster))}catch{}};
+const newDraft=s=>({sb:s.sb,bb:s.bb,start:s.start,players:s.players.length?s.players.map(p=>({id:p.id,name:p.name,stack:p.stack,buyin:p.buyin,sit:!!p.sit})):roster.length>1?roster.map(p=>({id:p.id,name:p.name,stack:0,buyin:0,sit:false})):[1,2,3,4,5,6].map(n=>({id:uid(),name:'プレイヤー'+n,stack:0,buyin:0,sit:false}))});
 
 function adopt(s){
   if(busy){late=s;return}
@@ -165,7 +173,7 @@ function adopt(s){
 async function commit(fn){
   if(busy||ro||!S)return false;
   const base=S,n=clone(S);
-  try{const h=n.hist||[];delete n.hist;const prev=clone(n);fn(n);n.hist=[prev,...h].slice(0,8)}catch(e){say(e.message);return false}
+  try{const h=n.hist||[];delete n.hist;const prev=clone(n);fn(n);n.hist=prev.phase==='lobby'?[]:[prev,...h].slice(0,8)}catch(e){say(e.message);return false}
   n.rev=base.rev+1;return send(base,n);
 }
 async function send(base,n){
@@ -183,15 +191,16 @@ async function send(base,n){
   if(m)say(m);
   return ok;
 }
+const canUndo=s=>!!s?.hist?.length&&s.hist[0].phase!=='lobby';
 function undo(){
-  if(busy||ro||!S?.hist?.length)return;
+  if(busy||ro||!canUndo(S))return;
   const[h,...rest]=S.hist;const n=clone(h);n.hist=rest;n.rev=S.rev+1;log(n,'（1つ戻しました）');wins=[];send(S,n);
 }
 
 function render(){
-  const s=S,ph=s.phase,mid=['pre','flop','turn','river'].includes(ph);
-  $('undo').disabled=busy||ro||!s.hist?.length;$('cfg').hidden=ph==='lobby';$('cfg').disabled=ro;
-  $('me').innerHTML='<option value="">みんなで使う（1台を回す）</option>'+s.players.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  remember(S);if(S.phase!=='lobby'&&!$('dlg').open)draft=null;const s=S,ph=s.phase,mid=['pre','flop','turn','river'].includes(ph);
+  $('undo').disabled=busy||ro||!canUndo(s);$('cfg').hidden=ph==='lobby';$('cfg').disabled=ro||busy;
+  $('me').innerHTML=(solo?'<option value="" disabled>選んでください</option>':'<option value="">みんなで使う（1台を回す）</option>')+s.players.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
   if(!s.players.some(p=>p.id===me))$('me').value='';else $('me').value=me;
   document.querySelector('.seatpick').hidden=ph==='lobby'||ro;
   $('table').hidden=ph==='lobby';
@@ -202,10 +211,14 @@ function render(){
     if(ro){P.innerHTML='<h2>ゲーム開始を待っています</h2>';return}
     draft??=newDraft(s);form(P,true);return;
   }
+  if(solo&&!ro&&!s.players.some(p=>p.id===me)){
+    P.innerHTML='<h2>あなたは誰ですか？</h2><p>自分の名前を選ぶと、自分の番のときに操作できます。</p><div class="row" id="who">'+s.players.map(p=>`<button data-w="${esc(p.id)}" style="flex:1 1 40%;min-height:54px">${esc(p.name)}</button>`).join('')+'</div>';
+    P.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>pickMe(b.dataset.w));return;
+  }
   if(mid)return actions(P,s);
   if(ph==='show')return showdown(P,s);
   const bust=s.players.filter(p=>!p.stack&&!p.sit).map(p=>esc(p.name)).join('、');
-  P.innerHTML=`<h2>${s.result.map(r=>`${esc(r.name)} が ${N(r.amt)} 獲得`).join('<br>')}</h2>${bust?`<p>${bust} はチップがありません。続ける場合は「設定」からリバイしてください。</p>`:''}<button class="main" id="next" style="width:100%;min-height:58px;font-size:18px">次のハンドへ</button>
+  P.innerHTML=`<h2>${s.result.map(r=>`${esc(r.name)} が ${N(r.amt)} 獲得`).join('<br>')||'次のハンドを始められます'}</h2>${bust?`<p>${bust} はチップがありません。続ける場合は「設定」からリバイしてください。</p>`:''}<button class="main" id="next" style="width:100%;min-height:58px;font-size:18px">次のハンドへ</button>
   <details><summary>現在の収支</summary>${s.players.map(p=>{const d=p.stack-p.buyin;return`<p>${esc(p.name)}：<span class="n">${d>0?'+':''}${N(d)}</span></p>`}).join('')}</details>`;
   $('next').disabled=busy||ro;$('next').onclick=()=>{wins=[];commit(startHand)};
 }
@@ -216,13 +229,13 @@ function table(s,mid){
   $('table').innerHTML=`<div class="mid"><small>ハンド${s.hand}　${s.sb}/${s.bb}</small><div>${PN[s.phase]}</div><div class="cards">${[0,1,2,3,4].map(i=>`<i class="${i<open?'on':''}"></i>`).join('')}</div><small>ポット</small><div class="n pot">${N(potOf(s))}</div>${side.length>1?side.map((p,i)=>`<small>${i?'サイド'+i:'メイン'} ${N(p.amt)}</small>`).join(''):''}</div>`+
   s.players.map((p,i)=>{
     const a=Math.PI/2+2*Math.PI*((i-off+n)%n)/n,x=50+50*Math.cos(a),y=50+42*Math.sin(a);
-    const tag=[i===s.dealer?'D':'',i===s.sbi&&s.phase!=='done'?'SB':'',i===s.bbi&&s.phase!=='done'?'BB':''].filter(Boolean).join('·');
+    const tag=[i===s.dealer&&(s.phase!=='done'||s.result.length)?'D':'',i===s.sbi&&s.phase!=='done'?'SB':'',i===s.bbi&&s.phase!=='done'?'BB':''].filter(Boolean).join('·');
     const out=!p.in||p.folded;
     return`<div class="seat ${mid&&i===s.turn?'turn':''} ${out?'off':''}" style="left:clamp(54px,${x}%,calc(100% - 54px));top:${y}%">${tag?`<span class="tag">${tag}</span>`:''}<strong>${esc(p.name)}</strong><span class="n">${N(p.stack)}</span><em>${esc(!p.in?(p.sit?'休み':'チップなし'):p.last||'')}</em></div>`}).join('');
 }
 const CUE={pre:'カードを2枚ずつ配ってください',flop:'場に3枚開いてください',turn:'場に4枚目を開いてください',river:'場に5枚目を開いてください'};
 function actions(P,s){
-  const p=s.players[s.turn],l=limits(s),mine=!s.players.some(q=>q.id===me)||p.id===me,k=s.rev+'';
+  const p=s.players[s.turn],l=limits(s),mine=p.id===me||(!solo&&!s.players.some(q=>q.id===me)),k=s.rev+'';
   if(toKey!==k){toKey=k;to=l.min}
   const fresh=s.players.every(q=>!q.acted);
   const head=`<h2>${me===p.id?'あなたの番です':esc(p.name)+' の番'}　<span class="n">ポット ${N(potOf(s))}</span></h2>${fresh?`<p>${CUE[s.phase]}</p>`:''}`;
@@ -263,7 +276,7 @@ function form(P,lobby){
   <div class="row" style="margin-top:8px"><button id="add"${d.players.length>9?' disabled':''}>プレイヤーを追加</button></div>
   <p id="ferr" role="alert"></p>
   <div class="row"><button id="f-ok" class="main" style="min-height:54px;font-size:18px">${lobby?'ゲームを始める':'保存'}</button>${lobby?'':'<button id="f-no">閉じる</button>'}</div>
-  ${lobby?'<p style="margin-top:10px">一番上の人が最初のディーラーです。</p>':'<button id="reset" style="margin-top:20px;width:100%">最初からやり直す</button>'}`;
+  ${lobby?'<p style="margin-top:10px">一番上の人が最初のディーラーです。'+(solo?'名前を入れるのは1人だけで大丈夫です。始まると、ほかの人の画面に名前の選択が出ます。':'')+'</p>':'<button id="reset" style="margin-top:20px;width:100%">最初からやり直す（名前は残る）</button>'}`;
   const num=x=>Number(String(x).normalize('NFKC').replace(/,/g,'')),re=()=>form(P,lobby);
   for(const k of['sb','bb','start'])$('f-'+k).oninput=e=>d[k]=e.target.value;
   d.players.forEach((p,i)=>{$('n-'+i).oninput=e=>p.name=e.target.value;if(!lobby)$('s-'+i).oninput=e=>p.stack=e.target.value});
@@ -285,13 +298,24 @@ function form(P,lobby){
   };
   if(!lobby){
     $('f-no').onclick=()=>{draft=null;$('dlg').close()};
-    $('reset').onclick=e=>{const b=e.currentTarget;if(!b.dataset.a){b.dataset.a=1;b.textContent='もう一度押すと、全員のチップと履歴をリセットします';return}
-      const names=S.players;draft=null;$('dlg').close();commit(n=>{const r=n.rev,q={sb:n.sb,bb:n.bb,start:n.start};for(const k in n)delete n[k];Object.assign(n,blank(),q,{rev:r,players:names.map(p=>({...p,sit:false,in:false}))})})};
+    bindReset();
   }
 }
+function bindReset(){
+  $('reset').onclick=e=>{const b=e.currentTarget;if(!b.dataset.a){b.dataset.a=1;b.textContent='もう一度押すとチップを初期化します（名前は残ります）';return}
+    draft=null;$('dlg').close();commit(n=>{const o={sb:n.sb,bb:n.bb,start:n.start,rev:n.rev},ps=n.players;for(const k in n)delete n[k];Object.assign(n,blank(),o,{players:ps.map(p=>({...p,sit:false,in:false}))})})};
+}
+function handMenu(){
+  $('dlg').innerHTML=`<h2>ハンドの途中です</h2><p>名前、ブラインド、チップの変更は、ハンドが終わるか中止すると「設定」からできます。</p>
+  <button id="abort" class="main" style="width:100%">このハンドを中止（賭けたチップは戻す）</button>
+  <button id="reset" style="margin-top:10px;width:100%">最初からやり直す（名前は残る）</button>
+  <button id="hm-no" style="margin-top:10px;width:100%">閉じる</button>`;
+  $('abort').onclick=()=>{$('dlg').close();wins=[];commit(abortHand)};$('hm-no').onclick=()=>$('dlg').close();bindReset();$('dlg').showModal();
+}
 $('undo').onclick=undo;
-$('cfg').onclick=()=>{if(S.phase!=='done')return say('設定はハンドが終わってから変更できます。');draft=newDraft(S);form($('dlg'),false);$('dlg').showModal()};
-$('me').onchange=e=>{me=e.target.value;try{localStorage.setItem('holdem-me',me)}catch{}render()};
+$('cfg').onclick=()=>{if(S.phase!=='done')return handMenu();draft=newDraft(S);form($('dlg'),false);$('dlg').showModal()};
+if(solo)document.querySelector('.seatpick label').textContent='あなた';
+$('me').onchange=e=>pickMe(e.target.value);
 $('dlg').addEventListener('close',()=>{if(S.phase!=='lobby')draft=null});
 
 const stat=t=>{$('stat').textContent=t};
